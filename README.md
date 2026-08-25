@@ -1,5 +1,7 @@
 # Mac Media Keys Forwarder
 
+## What?
+
 A macOS menu bar app that forwards media keys (play/pause, next, previous) to a specific media application of your choice.
 
 This is a modern replacement for [Mac Media Key Forwarder](https://github.com/milgra/macmediakeyforwarder), designed to work with macOS Sequoia (15.x), Tahoe (26.x), and later.
