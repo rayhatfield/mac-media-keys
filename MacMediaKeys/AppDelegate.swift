@@ -60,13 +60,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, MediaKeyTapDelegate, NowPlay
     // aggressively. If our Now Playing refresh timer gets throttled the claim
     // goes stale and macOS resumes routing media keys straight to whichever
     // app is really playing. Held for the process lifetime.
+    //
+    // The option must stay `.userInitiatedAllowingIdleSystemSleep`. The
+    // shorter `.userInitiated` bundles `.idleSystemSleepDisabled`, which takes
+    // a PreventUserIdleSystemSleep power assertion — and because this activity
+    // is held for the whole process lifetime, that stops the Mac from ever
+    // idle-sleeping and shows up in Activity Monitor as "Preventing Sleep".
+    // We want the App Nap opt-out only; every priority bit that governs App Nap
+    // is present in both constants.
     private var appNapAssertion: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSLog("MacMediaKeys: App launched")
 
         appNapAssertion = ProcessInfo.processInfo.beginActivity(
-            options: .userInitiated,
+            options: .userInitiatedAllowingIdleSystemSleep,
             reason: "Forwarding media keys requires an unthrottled event tap and Now Playing refresh"
         )
 

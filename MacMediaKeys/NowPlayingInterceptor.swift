@@ -17,6 +17,7 @@ class NowPlayingInterceptor {
     weak var delegate: NowPlayingInterceptorDelegate?
 
     private var refreshTimer: Timer?
+    private var wakeObserver: NSObjectProtocol?
     private let claimStartTime = Date()
 
     // Timer health diagnostics. If macOS throttles us (App Nap, timer
@@ -54,10 +55,38 @@ class NowPlayingInterceptor {
         // refresh (the default mode would stop firing while a menu is open).
         RunLoop.main.add(timer, forMode: .common)
         refreshTimer = timer
+
+        // Timers don't fire while the machine is asleep, so our claim is stale
+        // the moment it wakes and rcd can route the first media key of the day
+        // to whichever app is really playing. Waiting for the next tick would
+        // leave that window open for up to `refreshInterval`; reasserting on
+        // the wake notification closes it before the user can reach the keyboard.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleWake()
+        }
     }
 
     deinit {
         refreshTimer?.invalidate()
+        if let wakeObserver = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+    }
+
+    private func handleWake() {
+        debugLog("System woke — reasserting NowPlaying claim")
+
+        // Count the sleep as a refresh. Otherwise the next tick measures the
+        // entire sleep duration as elapsed time and logs a LATE warning, which
+        // would turn the one signal we use to detect real throttling into
+        // something that fires after every lid close.
+        lastRefreshTime = Date()
+
+        reassertNowPlaying()
     }
 
     private func refreshTick() {
