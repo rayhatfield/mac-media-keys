@@ -48,6 +48,15 @@ final class UpdateChecker {
     /// Always performs a fresh network request — no throttling, no skipped-version
     /// check, and never shows an alert. Completion is called on the main queue.
     func checkStatus(completion: @escaping (UpdateStatus) -> Void) {
+        // Beta builds report up to date without asking GitHub. See the note in
+        // `checkForUpdates`: a "1.1.4-beta" version string parses as [1, 1, 0],
+        // so every shipped release compares newer and this window would offer
+        // an "Install Update" button that downgrades the beta to the release
+        // it is meant to be tested against.
+        #if BETA
+        DispatchQueue.main.async { completion(.upToDate) }
+        return
+        #else
         fetchLatestRelease { result in
             DispatchQueue.main.async {
                 switch result {
@@ -63,6 +72,7 @@ final class UpdateChecker {
                 }
             }
         }
+        #endif
     }
 
     /// Checks for updates.
@@ -76,12 +86,24 @@ final class UpdateChecker {
         let config = AppConfiguration.shared
 
         if !userInitiated {
+            // Beta builds never check on their own. `isVersion` parses each
+            // dot-separated component with `Int($0) ?? 0`, so a version like
+            // "1.1.4-beta" reads as [1, 1, 0] and every shipped release looks
+            // newer than it. Left alone, a beta would offer its own predecessor
+            // as an update and — via the About window's in-app installer —
+            // quietly replace itself with the release build mid-test.
+            // A user-initiated check still runs, so "Check for Updates…" works.
+            #if BETA
+            debugLog("UpdateChecker: beta build, skipping automatic check")
+            return
+            #else
             guard config.automaticUpdateChecksEnabled() else { return }
 
             if let last = config.lastUpdateCheckDate(),
                Date().timeIntervalSince(last) < Self.checkInterval {
                 return
             }
+            #endif
         }
 
         config.setLastUpdateCheckDate(Date())
