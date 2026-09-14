@@ -55,6 +55,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, MediaKeyTapDelegate, NowPlay
     private var cgEventTapActive: Bool = false
     private static let remoteCommandGraceWindow: TimeInterval = 0.5
 
+    // True while the configured bypass modifier is held. The tap passes
+    // media keys through untouched in that state, and the Now Playing claim
+    // is withdrawn so rcd routes them natively. Remote commands that arrive
+    // meanwhile are a stale routing decision and are dropped.
+    private var bypassKeyHeld: Bool = false
+
     // App Nap opt-out. This is a background-only accessory app (LSUIElement),
     // which makes it a prime App Nap candidate — and App Nap coalesces timers
     // aggressively. If our Now Playing refresh timer gets throttled the claim
@@ -270,6 +276,31 @@ class AppDelegate: NSObject, NSApplicationDelegate, MediaKeyTapDelegate, NowPlay
         }
     }
 
+    /// Keeps the tap's bypass modifier aligned with configuration.
+    private func syncBypassModifier() {
+        guard let tap = mediaKeyTap else { return }
+        let modifier = config.bypassModifier()
+        guard tap.bypassModifier != modifier else { return }
+        tap.bypassModifier = modifier
+        debugLog("Bypass key: \(modifier.rawValue)")
+
+        // Changing the modifier while the old one is held would otherwise
+        // leave the claim suspended with nothing to resume it.
+        if bypassKeyHeld {
+            setBypassKeyHeld(false)
+        }
+    }
+
+    private func setBypassKeyHeld(_ held: Bool) {
+        guard held != bypassKeyHeld else { return }
+        bypassKeyHeld = held
+        if held {
+            nowPlayingInterceptor?.suspendClaim()
+        } else {
+            nowPlayingInterceptor?.resumeClaim()
+        }
+    }
+
     /// Keeps the tap's pass-through policy aligned with the selected app.
     private func syncTrackKeyPolicy() {
         guard let tap = mediaKeyTap, let app = config.selectedApp() else { return }
@@ -283,6 +314,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, MediaKeyTapDelegate, NowPlay
         NSLog("MacMediaKeys: Configuration changed, rebuilding menu")
         syncPresentationMode()
         syncTrackKeyPolicy()
+        syncBypassModifier()
 
         // Update controller if selected app changed or was removed
         if let app = config.selectedApp() {
@@ -330,6 +362,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, MediaKeyTapDelegate, NowPlay
         if mediaKeyTap.start() {
             cgEventTapActive = true
             syncTrackKeyPolicy()
+            syncBypassModifier()
             updateStatus("Status: Active ✓")
         } else {
             cgEventTapActive = false
@@ -374,6 +407,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, MediaKeyTapDelegate, NowPlay
         let a11y       = MediaKeyTap.isAccessibilityEnabled()
         let logging    = config.isDebugLoggingEnabled()
         let automation = automationPermissionStatus()
+        let bypassKey  = config.bypassModifier().displayName
 
         var lines: [String] = [
             "## Media Key Forwarder — Debug Info",
@@ -385,6 +419,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, MediaKeyTapDelegate, NowPlay
             "**Accessibility:** \(a11y ? "granted" : "not granted")",
             "**Automation (AppleScript):** \(automation)",
             "**Event tap active:** \(cgEventTapActive ? "yes" : "no")\(mediaKeyTap?.activeTapLocation.map { " (\($0) level)" } ?? "")",
+            "**Bypass key:** \(bypassKey)",
             "**Debug logging:** \(logging ? "enabled" : "disabled")",
         ]
 
@@ -503,9 +538,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, MediaKeyTapDelegate, NowPlay
         dispatchCommand(key, source: "CGEventTap")
     }
 
+    func mediaKeyTap(_ tap: MediaKeyTap, bypassKeyHeld held: Bool) {
+        debugLog("Bypass key \(held ? "down — routing disarmed" : "up — routing re-armed")")
+        setBypassKeyHeld(held)
+    }
+
     // MARK: - NowPlayingInterceptorDelegate
 
     func nowPlayingInterceptor(_ interceptor: NowPlayingInterceptor, receivedKey key: MediaKey) {
+        // The user is holding the bypass key: this press was meant for
+        // whatever macOS routes to natively, and if it still landed on us
+        // that's a stale routing decision, not a request to forward.
+        if bypassKeyHeld {
+            debugLog("Ignoring remote command \(key) — bypass key held")
+            return
+        }
         // Require a recent CGEvent tap signal as proof that a hardware media key
         // was actually pressed. macOS issues MPRemoteCommandCenter callbacks for
         // things other than keypresses (e.g. Bluetooth audio route changes), and

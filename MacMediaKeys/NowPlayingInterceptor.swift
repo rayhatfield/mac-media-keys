@@ -27,6 +27,11 @@ class NowPlayingInterceptor {
     private var lastRefreshTime = Date()
     private var lastHeartbeatTime = Date()
 
+    /// While the user holds the bypass key our claim is withdrawn so rcd
+    /// routes the coming media key to whichever app it would pick natively.
+    /// Refresh ticks are no-ops until `resumeClaim()`.
+    private(set) var isSuspended = false
+
     // How often to re-assert our Now Playing claim. Real media apps (e.g.
     // Qobuz) continuously update their own now-playing info while playing,
     // which makes macOS consider them "more current" than a claim we only
@@ -75,6 +80,27 @@ class NowPlayingInterceptor {
         if let wakeObserver = wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
+    }
+
+    /// Withdraws the Now Playing claim. Clearing the info and marking the
+    /// state stopped is the strongest "not us" signal MPNowPlayingInfoCenter
+    /// offers; a mere pause would still leave us the most recent player.
+    func suspendClaim() {
+        guard !isSuspended else { return }
+        isSuspended = true
+        let infoCenter = MPNowPlayingInfoCenter.default()
+        infoCenter.nowPlayingInfo = nil
+        infoCenter.playbackState = .stopped
+        debugLog("NowPlaying claim suspended (bypass key held)")
+    }
+
+    /// Restores the claim immediately rather than waiting for the next tick,
+    /// so the first un-bypassed key after release is routed to us again.
+    func resumeClaim() {
+        guard isSuspended else { return }
+        isSuspended = false
+        reassertNowPlaying()
+        debugLog("NowPlaying claim resumed")
     }
 
     private func handleWake() {
@@ -136,6 +162,7 @@ class NowPlayingInterceptor {
     /// right when the user switches the selected app, so our claim is
     /// freshest exactly when it matters most for winning the routing race.
     func reassertNowPlaying() {
+        guard !isSuspended else { return }
         let infoCenter = MPNowPlayingInfoCenter.default()
 
         // Write the metadata first, then the playback state. It's the

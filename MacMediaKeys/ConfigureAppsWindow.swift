@@ -14,7 +14,7 @@ class ConfigureAppsWindowController: NSWindowController {
 
     convenience init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 400, height: 460),
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 560),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -36,6 +36,7 @@ class ConfigureAppsView: NSView {
     private var customAppsStackView: NSStackView!
     private let config = AppConfiguration.shared
     private var showMenuBarIconCheckbox: NSButton!
+    private var bypassModifierPopup: NSPopUpButton!
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -85,6 +86,41 @@ class ConfigureAppsView: NSView {
         let updateCheckCheckbox = NSButton(checkboxWithTitle: "Automatically check for updates", target: self, action: #selector(automaticUpdateChecksToggled(_:)))
         updateCheckCheckbox.state = config.automaticUpdateChecksEnabled() ? .on : .off
         mainStack.addArrangedSubview(updateCheckCheckbox)
+
+        // Bypass Key Section
+        let bypassSeparator = NSBox()
+        bypassSeparator.boxType = .separator
+        bypassSeparator.translatesAutoresizingMaskIntoConstraints = false
+        mainStack.addArrangedSubview(bypassSeparator)
+        NSLayoutConstraint.activate([bypassSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor)])
+
+        let bypassLabel = NSTextField(labelWithString: "Bypass Key")
+        bypassLabel.font = NSFont.boldSystemFont(ofSize: 13)
+        mainStack.addArrangedSubview(bypassLabel)
+
+        let bypassDescription = NSTextField(wrappingLabelWithString: "Hold this key while pressing a media key to skip forwarding for that press and let macOS route it as if this app weren\u{2019}t running.")
+        bypassDescription.font = NSFont.systemFont(ofSize: 11)
+        bypassDescription.textColor = .secondaryLabelColor
+        mainStack.addArrangedSubview(bypassDescription)
+
+        let bypassRow = NSStackView()
+        bypassRow.orientation = .horizontal
+        bypassRow.spacing = 8
+        bypassRow.addArrangedSubview(NSTextField(labelWithString: "Bypass key:"))
+
+        bypassModifierPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        bypassModifierPopup.target = self
+        bypassModifierPopup.action = #selector(bypassModifierChanged(_:))
+        for modifier in BypassModifier.allCases {
+            bypassModifierPopup.addItem(withTitle: modifier.displayName)
+            bypassModifierPopup.lastItem?.representedObject = modifier.rawValue
+        }
+        let current = config.bypassModifier()
+        if let index = BypassModifier.allCases.firstIndex(of: current) {
+            bypassModifierPopup.selectItem(at: index)
+        }
+        bypassRow.addArrangedSubview(bypassModifierPopup)
+        mainStack.addArrangedSubview(bypassRow)
 
         // Separator
         let topSeparator = NSBox()
@@ -174,6 +210,12 @@ class ConfigureAppsView: NSView {
 
     @objc private func showMenuBarIconToggled(_ sender: NSButton) {
         config.setShowsMenuBarIcon(sender.state != .on)
+    }
+
+    @objc private func bypassModifierChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let modifier = BypassModifier(rawValue: raw) else { return }
+        config.setBypassModifier(modifier)
     }
 
     @objc private func automaticUpdateChecksToggled(_ sender: NSButton) {

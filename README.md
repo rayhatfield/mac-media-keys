@@ -20,6 +20,7 @@ Full disclosure: I am a professional developer but I am not a macOS/Swift/Obj-C 
 - Prevents Apple Music from hijacking your media keys
 - Built-in support for Spotify and Apple Music
 - Add any custom media app via "Configure Apps..."
+- Hold a bypass key (Option by default, configurable) to let a single media-key press through to macOS untouched
 - Menu bar icon for easy access
 - Remembers your selected app between launches
 - Checks for updates and installs them in place from the About window
@@ -58,6 +59,12 @@ The app also checks for new releases automatically and will offer to install the
 1. Click the music note (♪) icon in the menu bar
 2. Select your target media app from the list
 3. Press media keys on your keyboard - they will be forwarded to the selected app
+
+### Bypassing the forwarder for one press
+
+Hold **Option** while pressing Play/Pause, Previous, or Next and that press skips your selected app entirely. macOS routes it exactly as it would if this app weren't running — usually to whichever app most recently played, or to Apple Music if nothing has. Handy for nudging a video or a second player without switching targets.
+
+The bypass key can be changed to Control, Command, or Shift in **Settings → Bypass Key**, or turned off.
 
 ### Adding Custom Apps
 
@@ -111,6 +118,7 @@ Key technical details:
 - Intercepts both key-down AND key-up events to prevent `mediaremoted` from launching Apple Music
 - Uses `NSApplicationActivationPolicyAccessory` for Sequoia/Tahoe compatibility
 - Falls back to spacebar/arrow key injection for apps without AppleScript support
+- Holding the bypass key withdraws the app's Now Playing claim and lets the tap pass the media key through with the modifier stripped, so `rcd` re-arbitrates the press natively instead of bouncing it back here. The claim is re-asserted as soon as the key is released.
 - Learns at runtime which apps AppleScript can actually drive. For apps it can't, next/previous are passed through to the app's own media-key handling instead of being swallowed — so track navigation keeps working, though those two keys follow normal system routing rather than being retargeted. Play/pause is always retargeted.
 
 ## Why Not on the Mac App Store?

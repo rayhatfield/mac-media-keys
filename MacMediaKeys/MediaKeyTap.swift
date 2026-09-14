@@ -12,6 +12,9 @@ enum MediaKey: Int32 {
 
 protocol MediaKeyTapDelegate: AnyObject {
     func mediaKeyTap(_ tap: MediaKeyTap, receivedKey key: MediaKey)
+    /// Fires on the main queue when the configured bypass modifier goes down
+    /// or comes back up, so routing can be disarmed ahead of the media key.
+    func mediaKeyTap(_ tap: MediaKeyTap, bypassKeyHeld held: Bool)
 }
 
 class MediaKeyTap {
@@ -34,6 +37,20 @@ class MediaKeyTap {
     /// player responds to a spacebar), and it's the only key that ever
     /// double-toggled, so it stays consumed.
     var passThroughTrackKeys: Bool = false
+
+    /// Modifier that, held with a media key, makes us pass that press through
+    /// untouched instead of forwarding it. `.none` disables the bypass.
+    var bypassModifier: BypassModifier = .default
+
+    // Last bypass-modifier state reported to the delegate, so only
+    // transitions are surfaced (flagsChanged fires for every modifier).
+    private var bypassKeyHeld = false
+
+    // Key codes whose key-down we passed through because the bypass modifier
+    // was held. The matching key-up must follow the same path even if the
+    // modifier was released in between — the system should never see half
+    // a keypress, and neither should the selected app.
+    private var bypassedKeyDowns: Set<Int32> = []
 
     // Diagnostics: a key-up with no preceding key-down for the same key means
     // something upstream (rcd/mediaremoted, or a disabled tap) swallowed the
@@ -73,7 +90,10 @@ class MediaKeyTap {
 
         // Create event tap for system-defined events (which include media keys)
         // NX_SYSDEFINED = 14, this is where media keys come through
-        let eventMask: CGEventMask = CGEventMask(1 << 14)  // Only NX_SYSDEFINED events
+        // Also watch modifier changes, so the bypass modifier going down can
+        // disarm routing before the media key that follows it arrives.
+        let eventMask: CGEventMask = CGEventMask(1 << 14)  // NX_SYSDEFINED events
+            | CGEventMask(1 << CGEventType.flagsChanged.rawValue)
         NSLog("MediaKeyTap: Creating event tap with mask: \(eventMask)")
 
         // Use a static callback that will call our instance method
@@ -168,6 +188,11 @@ class MediaKeyTap {
             return Unmanaged.passUnretained(event)
         }
 
+        if type == .flagsChanged {
+            trackBypassModifier(flags: event.flags)
+            return Unmanaged.passUnretained(event)
+        }
+
         // Convert to NSEvent to check for media keys
         guard let nsEvent = NSEvent(cgEvent: event) else {
             return Unmanaged.passUnretained(event)
@@ -188,6 +213,24 @@ class MediaKeyTap {
 
         // Check if it's a media key we care about
         guard let key = MediaKey(rawValue: keyCode) else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        // Bypass: the user is holding the configured modifier, so this press
+        // is meant for whatever macOS would route it to natively. Pass it
+        // through with the modifier stripped — apps that listen for the raw
+        // media key (Electron players) match a plain press, not a chord —
+        // and don't forward it ourselves. The delegate already withdrew our
+        // Now Playing claim when the modifier went down, so rcd won't bounce
+        // the press back to us.
+        if shouldBypass(keyCode: keyCode, keyState: keyState) {
+            if keyState == 0xA {
+                debugLog("CGEventTap bypassing \(key) — \(bypassModifier.rawValue) key held, passing through to system")
+            }
+            sawKeyDown[keyCode] = nil
+            if let flag = bypassModifier.eventFlag {
+                event.flags.remove(flag)
+            }
             return Unmanaged.passUnretained(event)
         }
 
@@ -251,5 +294,49 @@ class MediaKeyTap {
 
         // Pass through other events
         return Unmanaged.passUnretained(event)
+    }
+
+    // MARK: - Bypass Modifier
+
+    private func isBypassModifierHeld(flags: CGEventFlags) -> Bool {
+        guard let flag = bypassModifier.eventFlag else { return false }
+        return flags.contains(flag)
+    }
+
+    /// Reports bypass-modifier transitions to the delegate. Called for every
+    /// flagsChanged event, so it must stay cheap — a mask test and a compare.
+    private func trackBypassModifier(flags: CGEventFlags) {
+        let held = isBypassModifierHeld(flags: flags)
+        guard held != bypassKeyHeld else { return }
+        bypassKeyHeld = held
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.delegate?.mediaKeyTap(self, bypassKeyHeld: held)
+        }
+    }
+
+    /// Decides on key-down whether this press is bypassed, and makes the
+    /// matching key-up follow the same decision. Reads the live session
+    /// modifier state as well as the tracked one, so detection doesn't hinge
+    /// on the HID-level system-defined event carrying flags itself.
+    private func shouldBypass(keyCode: Int32, keyState: Int) -> Bool {
+        guard bypassModifier != .none else { return false }
+
+        if keyState == 0xA {
+            let held = bypassKeyHeld
+                || isBypassModifierHeld(flags: CGEventSource.flagsState(.combinedSessionState))
+            if held {
+                bypassedKeyDowns.insert(keyCode)
+            } else {
+                bypassedKeyDowns.remove(keyCode)
+            }
+            return held
+        }
+
+        if keyState == 0xB {
+            return bypassedKeyDowns.remove(keyCode) != nil
+        }
+
+        return false
     }
 }

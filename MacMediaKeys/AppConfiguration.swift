@@ -1,4 +1,38 @@
 import Foundation
+import CoreGraphics
+
+/// Modifier key that, when held with a media key, tells the app to step out
+/// of the way for that press and let macOS route it as if we weren't running.
+enum BypassModifier: String, CaseIterable {
+    case option
+    case control
+    case command
+    case shift
+    case none
+
+    static let `default`: BypassModifier = .option
+
+    var displayName: String {
+        switch self {
+        case .option:  return "Option (\u{2325})"
+        case .control: return "Control (\u{2303})"
+        case .command: return "Command (\u{2318})"
+        case .shift:   return "Shift (\u{21E7})"
+        case .none:    return "Off"
+        }
+    }
+
+    /// The CGEvent flag bit for this modifier, or nil when bypass is off.
+    var eventFlag: CGEventFlags? {
+        switch self {
+        case .option:  return .maskAlternate
+        case .control: return .maskControl
+        case .command: return .maskCommand
+        case .shift:   return .maskShift
+        case .none:    return nil
+        }
+    }
+}
 
 /// Manages app configuration including which built-in apps are enabled and custom apps added by the user
 class AppConfiguration {
@@ -13,6 +47,7 @@ class AppConfiguration {
     private let lastUpdateCheckDateKey = "LastUpdateCheckDate"
     private let skippedUpdateVersionKey = "SkippedUpdateVersion"
     private let nonScriptableAppsKey = "NonScriptableApps"
+    private let bypassModifierKey = "BypassModifier"
 
     private init() {
         // Set default enabled apps if not configured
@@ -67,6 +102,23 @@ class AppConfiguration {
 
     func setSkippedUpdateVersion(_ version: String) {
         UserDefaults.standard.set(version, forKey: skippedUpdateVersionKey)
+    }
+
+    // MARK: - Bypass Key
+
+    /// Modifier that disarms forwarding for a single media-key press.
+    /// Defaults to Option; an unrecognized stored value also falls back to it.
+    func bypassModifier() -> BypassModifier {
+        guard let raw = UserDefaults.standard.string(forKey: bypassModifierKey),
+              let modifier = BypassModifier(rawValue: raw) else {
+            return .default
+        }
+        return modifier
+    }
+
+    func setBypassModifier(_ modifier: BypassModifier) {
+        UserDefaults.standard.set(modifier.rawValue, forKey: bypassModifierKey)
+        NotificationCenter.default.post(name: .appConfigurationChanged, object: nil)
     }
 
     // MARK: - Debug Logging
